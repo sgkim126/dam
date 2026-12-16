@@ -72,13 +72,6 @@ class Store:
                 raise DamError(f"Workspace is already registered: {state['name']}")
             self._save_locked(state)
 
-    def save(self, state):
-        validate_state(state)
-        with self.registry_lock():
-            if not (self.workspace_dir(state["name"]) / "workspace.json").exists():
-                raise DamError(f"Workspace is not registered: {state['name']}")
-            self._save_locked(state)
-
     def _save_locked(self, state):
         """Write validated state while the caller holds its workspace lock."""
         self._prepare_root()
