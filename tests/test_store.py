@@ -4,6 +4,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from dam.errors import UsageError
+from dam.model import new_yard
 from dam.store import Store
 
 
@@ -37,3 +39,20 @@ class StoreTests(unittest.TestCase):
             a.result(timeout=3)
             b.result(timeout=3)
         self.assertTrue(second.is_set())
+
+    def test_invalid_identity_and_hostname_are_rejected(self):
+        valid = new_yard("dev", "coding", "alice", 501, "staff", 20)
+        for key, value in (
+            ("username", "root"),
+            ("uid", 0),
+            ("gid", True),
+            ("group", "-bad"),
+            ("name", "bad.name"),
+            ("blueprint", "Coding"),
+            ("blueprint", "coDing"),
+        ):
+            with self.subTest(key=key, value=value):
+                state = valid.copy()
+                state[key] = value
+                with self.assertRaises(UsageError):
+                    new_yard(**state)
