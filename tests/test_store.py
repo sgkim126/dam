@@ -3,7 +3,6 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from unittest import mock
@@ -55,83 +54,6 @@ class StoreTests(unittest.TestCase):
         Store(self.store.root).save(changed)
 
         self.assertEqual(self.store.load("dev"), changed)
-
-    def test_locked_workspace_validates_registration_and_saved_state(self):
-        state = new_workspace("dev")
-        invalid = deepcopy(state)
-        invalid["shared_gid"] = 0
-        changed = deepcopy(state)
-        changed["users"]["node"]["profile"] = "other.sh"
-
-        with self.store.lock("dev") as workspace:
-            with self.assertRaisesRegex(DamError, "^Workspace is not registered: dev$"):
-                workspace.save(state)
-            with self.assertRaises(UsageError):
-                workspace.create(invalid)
-            self.assertFalse(self.store.workspace_dir("dev").exists())
-
-            workspace.create(state)
-            with self.assertRaisesRegex(
-                DamError, "^Workspace is already registered: dev$"
-            ):
-                workspace.create(changed)
-            self.assertEqual(workspace.load(), state)
-            with self.assertRaises(UsageError):
-                workspace.save(invalid)
-            self.assertEqual(workspace.load(), state)
-
-            workspace.save(changed)
-            self.assertEqual(workspace.load(), changed)
-        self.assertEqual(self.store.load("dev"), changed)
-
-    def test_locked_workspace_rejects_another_workspace_name(self):
-        state = new_workspace("dev")
-        other = new_workspace("other")
-        self.store.create(state)
-        self.store.create(other)
-        changed = deepcopy(other)
-        changed["users"]["node"]["profile"] = "other.sh"
-
-        with self.store.lock("dev") as workspace:
-            for operation in (workspace.create, workspace.save):
-                with (
-                    self.subTest(operation=operation.__name__),
-                    self.assertRaisesRegex(
-                        DamError, "^Workspace name does not match its lock: dev$"
-                    ),
-                ):
-                    operation(changed)
-            self.assertEqual(workspace.load(), state)
-        self.assertEqual(self.store.load("other"), other)
-
-    def test_locked_workspace_cannot_be_used_after_scope_exits(self):
-        state = new_workspace("dev")
-        self.store.create(state)
-
-        for aborted in (False, True):
-            with self.subTest(aborted=aborted):
-                expected = (
-                    self.assertRaisesRegex(RuntimeError, "^aborted$")
-                    if aborted
-                    else nullcontext()
-                )
-                with expected, self.store.lock("dev") as workspace:
-                    self.assertEqual(workspace.load(), state)
-                    if aborted:
-                        raise RuntimeError("aborted")
-                for operation, args in (
-                    (workspace.load, ()),
-                    (workspace.create, (state,)),
-                    (workspace.save, (state,)),
-                ):
-                    with (
-                        self.subTest(operation=operation.__name__),
-                        self.assertRaisesRegex(
-                            DamError, "^Workspace lock is no longer held: dev$"
-                        ),
-                    ):
-                        operation(*args)
-                self.assertEqual(self.store.load("dev"), state)
 
     def test_lock_serializes_updates(self):
         first = threading.Event()

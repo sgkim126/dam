@@ -65,27 +65,19 @@ class Store:
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
-    @contextmanager
-    def lock(self, name):
-        validate_workspace_name(name)
-        with self.registry_lock():
-            workspace = _LockedWorkspace(self, name)
-            try:
-                yield workspace
-            finally:
-                workspace._active = False
-
     def create(self, state):
-        """Register a new workspace, rejecting an existing registration."""
         validate_state(state)
-        with self.lock(state["name"]) as workspace:
-            workspace.create(state)
+        with self.registry_lock():
+            if (self.workspace_dir(state["name"]) / "workspace.json").exists():
+                raise DamError(f"Workspace is already registered: {state['name']}")
+            self._save_locked(state)
 
     def save(self, state):
-        """Replace the state of an already registered workspace."""
         validate_state(state)
-        with self.lock(state["name"]) as workspace:
-            workspace.save(state)
+        with self.registry_lock():
+            if not (self.workspace_dir(state["name"]) / "workspace.json").exists():
+                raise DamError(f"Workspace is not registered: {state['name']}")
+            self._save_locked(state)
 
     def _save_locked(self, state):
         """Write validated state while the caller holds its workspace lock."""
@@ -114,40 +106,3 @@ class Store:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-
-
-class _LockedWorkspace:
-    """Validated registry access for the lifetime of one workspace lock."""
-
-    def __init__(self, store, name):
-        self._store = store
-        self._name = name
-        self._active = True
-
-    def _check_active(self):
-        if not self._active:
-            raise DamError(f"Workspace lock is no longer held: {self._name}")
-
-    def _validate(self, state):
-        self._check_active()
-        validate_state(state)
-        if state["name"] != self._name:
-            raise DamError(f"Workspace name does not match its lock: {self._name}")
-
-    def load(self):
-        self._check_active()
-        return self._store.load(self._name)
-
-    def create(self, state):
-        self._validate(state)
-        path = self._store.workspace_dir(self._name) / "workspace.json"
-        if path.exists():
-            raise DamError(f"Workspace is already registered: {self._name}")
-        self._store._save_locked(state)
-
-    def save(self, state):
-        self._validate(state)
-        path = self._store.workspace_dir(self._name) / "workspace.json"
-        if not path.exists():
-            raise DamError(f"Workspace is not registered: {self._name}")
-        self._store._save_locked(state)
