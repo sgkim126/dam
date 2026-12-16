@@ -8,12 +8,15 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .errors import DamError
-from .model import validate_object, validate_yard_name
+from .model import validate_name, validate_object, validate_yard_name
 
 
 class Store:
     def __init__(self, root=None):
         self.root = Path(root) if root is not None else Path.home() / ".dam"
+
+    def blueprint_dir(self, name):
+        return self.root / "blueprints" / validate_name(name, "blueprint")
 
     def object_dir(self, kind, name):
         if kind != "yard":
