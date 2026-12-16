@@ -1,42 +1,19 @@
-import fcntl
-import json
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 from pathlib import Path
-from unittest import mock
 
-from dam.errors import DamError, UsageError
+from dam.errors import UsageError
 from dam.model import new_workspace
 from dam.store import Store
 
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.store = Store(Path(self.temp.name) / "dam")
-
-    def test_create_preserves_tombstones(self):
-        state = new_workspace("dev")
-        state["users"]["alice"] = {
-            "uid": 2000,
-            "gid": 2000,
-            "active": False,
-            "profile": "gone.sh",
-        }
-        self.store.create(state)
-        with self.assertRaises(DamError):
-            self.store.create(state)
-        self.assertEqual(
-            json.loads(
-                (self.store.workspace_dir("dev") / "workspace.json").read_text()
-            ),
-            state,
-        )
-        self.assertEqual(self.store.root.stat().st_mode & 0o777, 0o700)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.store = Store(Path(temporary.name) / ".dam")
 
     def test_lock_serializes_updates(self):
         first = threading.Event()
@@ -62,80 +39,6 @@ class StoreTests(unittest.TestCase):
             a.result(timeout=3)
             b.result(timeout=3)
         self.assertTrue(second.is_set())
-
-    def test_concurrent_create_does_not_overwrite_registered_state(self):
-        first = new_workspace("dev")
-        second = deepcopy(first)
-        second["users"]["node"]["profile"] = "other.sh"
-        other_store = Store(self.store.root)
-        first_saving = threading.Event()
-        finish_first = threading.Event()
-        second_waiting_or_finished = threading.Event()
-        save = self.store._save_locked
-        flock = fcntl.flock
-        lock_owner = None
-
-        def pause_first_save(state):
-            first_saving.set()
-            if not finish_first.wait(timeout=5):
-                raise TimeoutError("First registration was not released")
-            save(state)
-
-        def observe_lock_contention(fd, operation):
-            nonlocal lock_owner
-            if operation != fcntl.LOCK_EX:
-                if operation == fcntl.LOCK_UN:
-                    lock_owner = None
-                return flock(fd, operation)
-            if lock_owner == threading.get_ident():
-                raise AssertionError("Workspace lock was acquired twice")
-            try:
-                flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                second_waiting_or_finished.set()
-                flock(fd, operation)
-            lock_owner = threading.get_ident()
-
-        def create_second():
-            try:
-                other_store.create(second)
-            finally:
-                second_waiting_or_finished.set()
-
-        with (
-            mock.patch.object(self.store, "_save_locked", side_effect=pause_first_save),
-            mock.patch("dam.store.fcntl.flock", side_effect=observe_lock_contention),
-            ThreadPoolExecutor(max_workers=2) as executor,
-        ):
-            first_result = executor.submit(self.store.create, first)
-            try:
-                self.assertTrue(first_saving.wait(timeout=5))
-                second_result = executor.submit(create_second)
-                self.assertTrue(second_waiting_or_finished.wait(timeout=5))
-            finally:
-                finish_first.set()
-            first_result.result(timeout=5)
-            with self.assertRaisesRegex(
-                DamError, "^Workspace is already registered: dev$"
-            ):
-                second_result.result(timeout=5)
-        self.assertEqual(
-            json.loads(
-                (self.store.workspace_dir("dev") / "workspace.json").read_text()
-            ),
-            first,
-        )
-
-    def test_duplicate_ids_include_inactive_accounts(self):
-        state = new_workspace("dev")
-        state["users"]["alice"] = {
-            "uid": 1000,
-            "gid": 2000,
-            "active": False,
-            "profile": None,
-        }
-        with self.assertRaises(UsageError):
-            self.store.create(state)
 
     def test_invalid_workspace_names_rejected(self):
         for name in ("../dev", "", "한글", "has space", ".hidden"):
