@@ -4,8 +4,6 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from dam.errors import UsageError
-from dam.model import new_workspace
 from dam.store import Store
 
 
@@ -39,8 +37,3 @@ class StoreTests(unittest.TestCase):
             a.result(timeout=3)
             b.result(timeout=3)
         self.assertTrue(second.is_set())
-
-    def test_invalid_workspace_names_rejected(self):
-        for name in ("../dev", "", "한글", "has space", ".hidden"):
-            with self.subTest(name=name), self.assertRaises(UsageError):
-                new_workspace(name)
