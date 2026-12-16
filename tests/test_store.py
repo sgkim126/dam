@@ -1,5 +1,4 @@
 import fcntl
-import json
 import tempfile
 import threading
 import unittest
@@ -10,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from dam.errors import DamError, UsageError
-from dam.model import new_workspace, references_to_user
+from dam.model import new_workspace
 from dam.store import Store
 
 
@@ -363,39 +362,3 @@ class StoreTests(unittest.TestCase):
         for name in ("../dev", "", "한글", "has space", ".hidden"):
             with self.subTest(name=name), self.assertRaises(UsageError):
                 new_workspace(name)
-
-    def test_saved_session_user_reference(self):
-        state = new_workspace("dev")
-        state["sessions"]["work"] = {
-            "windows": [
-                {
-                    "name": "main",
-                    "username": "node",
-                    "path": "/home/node",
-                }
-            ]
-        }
-        self.store.create(state)
-        self.assertEqual(references_to_user(state, "node"), ["work"])
-        state["sessions"]["work"]["windows"][0]["name"] = "other"
-        with self.assertRaises(UsageError):
-            self.store.save(state)
-
-    def test_load_rejects_non_string_window_username(self):
-        state = new_workspace("dev")
-        state["sessions"]["work"] = {
-            "windows": [
-                {"name": "main", "username": "node", "path": "/home/node"},
-                {"name": "editor", "username": "node", "path": "/tmp"},
-            ]
-        }
-        self.store.create(state)
-        path = self.store.workspace_dir("dev") / "workspace.json"
-        for username in ([], {}, None, 123, True, 1.5):
-            with self.subTest(username=username):
-                state["sessions"]["work"]["windows"][1]["username"] = username
-                path.write_text(json.dumps(state), encoding="utf-8")
-                with self.assertRaisesRegex(
-                    UsageError, "^Window username must be a string: editor$"
-                ):
-                    self.store.load("dev")

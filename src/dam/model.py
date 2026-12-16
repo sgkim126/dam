@@ -33,14 +33,6 @@ def validate_mount_name(value):
     return _name(value, r"[A-Za-z0-9_.-]+", "mount")
 
 
-def validate_session_name(value):
-    return _name(value, r"[A-Za-z0-9_-]+", "session")
-
-
-def validate_window_name(value):
-    return _name(value, r"[A-Za-z0-9_-]+", "window")
-
-
 def validate_container_path(value):
     if not isinstance(value, str) or not value.startswith("/") or "\0" in value:
         raise UsageError("Container paths must be absolute and contain no NUL bytes")
@@ -62,16 +54,7 @@ def new_workspace(name):
             }
         },
         "mounts": {},
-        "sessions": {},
     }
-
-
-def references_to_user(state, username):
-    return [
-        name
-        for name, session in state["sessions"].items()
-        if any(window["username"] == username for window in session["windows"])
-    ]
 
 
 def validate_state(state):
@@ -129,37 +112,3 @@ def validate_state(state):
             raise UsageError(f"Host mount path must not contain NUL bytes: {name}")
         if type(mount["shared"]) is not bool:
             raise UsageError(f"Invalid mount sharing status: {name}")
-    sessions = state.get("sessions")
-    if not isinstance(sessions, dict):
-        raise UsageError("Invalid session registry")
-    main = {"name": "main", "username": "node", "path": "/home/node"}
-    for name, session in sessions.items():
-        validate_session_name(name)
-        if not isinstance(session, dict) or set(session) != {"windows"}:
-            raise UsageError(f"Invalid session record: {name}")
-        windows = session["windows"]
-        if not isinstance(windows, list) or not windows or windows[0] != main:
-            raise UsageError(f"Session must start with the fixed main window: {name}")
-        names = set()
-        for window in windows:
-            if not isinstance(window, dict) or set(window) != {
-                "name",
-                "username",
-                "path",
-            }:
-                raise UsageError(f"Invalid window in session: {name}")
-            validate_window_name(window["name"])
-            validate_container_path(window["path"])
-            if window["name"] in names:
-                raise UsageError(f"Duplicate window name: {window['name']}")
-            names.add(window["name"])
-            if not isinstance(window["username"], str):
-                raise UsageError(f"Window username must be a string: {window['name']}")
-            if window["username"] not in users:
-                raise UsageError(
-                    f"Window references an unknown user: {window['username']}"
-                )
-            if not users[window["username"]]["active"]:
-                raise UsageError(
-                    f"Window references an inactive user: {window['username']}"
-                )
