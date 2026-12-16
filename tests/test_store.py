@@ -1,4 +1,5 @@
 import fcntl
+import json
 import tempfile
 import threading
 import unittest
@@ -18,12 +19,6 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = Store(Path(self.temp.name) / "dam")
 
-    def test_read_only_commands_do_not_create_directories(self):
-        self.assertEqual(self.store.list_names(), [])
-        with self.assertRaises(DamError):
-            self.store.load("dev")
-        self.assertFalse(self.store.root.exists())
-
     def test_create_preserves_tombstones(self):
         state = new_workspace("dev")
         state["users"]["alice"] = {
@@ -35,8 +30,12 @@ class StoreTests(unittest.TestCase):
         self.store.create(state)
         with self.assertRaises(DamError):
             self.store.create(state)
-        self.assertEqual(self.store.load("dev"), state)
-        self.assertEqual(self.store.list_names(), ["dev"])
+        self.assertEqual(
+            json.loads(
+                (self.store.workspace_dir("dev") / "workspace.json").read_text()
+            ),
+            state,
+        )
         self.assertEqual(self.store.root.stat().st_mode & 0o777, 0o700)
 
     def test_lock_serializes_updates(self):
@@ -120,15 +119,12 @@ class StoreTests(unittest.TestCase):
                 DamError, "^Workspace is already registered: dev$"
             ):
                 second_result.result(timeout=5)
-        self.assertEqual(self.store.load("dev"), first)
-
-    def test_corrupt_registry_is_not_silently_replaced(self):
-        self.store.create(new_workspace("dev"))
-        path = self.store.workspace_dir("dev") / "workspace.json"
-        path.write_text("not json")
-        with self.assertRaises(DamError):
-            self.store.load("dev")
-        self.assertEqual(path.read_text(), "not json")
+        self.assertEqual(
+            json.loads(
+                (self.store.workspace_dir("dev") / "workspace.json").read_text()
+            ),
+            first,
+        )
 
     def test_duplicate_ids_include_inactive_accounts(self):
         state = new_workspace("dev")

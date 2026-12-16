@@ -15,43 +15,13 @@ class Store:
     def __init__(self, root=None):
         self.root = Path(root) if root is not None else Path.home() / ".config" / "dam"
 
-    @property
-    def profile_dir(self):
-        return self.root / "profile"
-
     def workspace_dir(self, name):
         validate_workspace_name(name)
         return self.root / "workspaces" / name
 
-    def snapshot_dir(self, name):
-        return self.workspace_dir(name) / "settings"
-
     def _prepare_root(self):
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.root.chmod(0o700)
-
-    def load(self, name):
-        path = self.workspace_dir(name) / "workspace.json"
-        try:
-            state = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError as error:
-            raise DamError(f"Workspace is not registered: {name}") from error
-        except (OSError, ValueError) as error:
-            raise DamError(f"Cannot read workspace {name}: {error}") from error
-        validate_state(state)
-        if state["name"] != name:
-            raise DamError(f"Workspace name does not match its registry: {name}")
-        return state
-
-    def list_names(self):
-        parent = self.root / "workspaces"
-        if not parent.exists():
-            return []
-        return sorted(
-            path.name
-            for path in parent.iterdir()
-            if (path / "workspace.json").is_file()
-        )
 
     @contextmanager
     def registry_lock(self):
