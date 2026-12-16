@@ -1,6 +1,5 @@
 """Versioned workspace contracts shared by all commands."""
 
-import os
 import re
 
 from .errors import UsageError
@@ -29,10 +28,6 @@ def validate_profile_name(value):
     return _name(value, r"[A-Za-z0-9_.-]+", "profile")
 
 
-def validate_mount_name(value):
-    return _name(value, r"[A-Za-z0-9_.-]+", "mount")
-
-
 def validate_container_path(value):
     if not isinstance(value, str) or not value.startswith("/") or "\0" in value:
         raise UsageError("Container paths must be absolute and contain no NUL bytes")
@@ -53,7 +48,6 @@ def new_workspace(name):
                 "profile": None,
             }
         },
-        "mounts": {},
     }
 
 
@@ -99,16 +93,3 @@ def validate_state(state):
             validate_profile_name(user["profile"])
     if not users["node"]["active"]:
         raise UsageError("The default account must remain active")
-    mounts = state.get("mounts")
-    if not isinstance(mounts, dict):
-        raise UsageError("Invalid mount registry")
-    for name, mount in mounts.items():
-        validate_mount_name(name)
-        if not isinstance(mount, dict) or set(mount) != {"path", "shared"}:
-            raise UsageError(f"Invalid mount record: {name}")
-        if not isinstance(mount["path"], str) or not os.path.isabs(mount["path"]):
-            raise UsageError(f"Invalid host mount path: {name}")
-        if "\0" in mount["path"]:
-            raise UsageError(f"Host mount path must not contain NUL bytes: {name}")
-        if type(mount["shared"]) is not bool:
-            raise UsageError(f"Invalid mount sharing status: {name}")
