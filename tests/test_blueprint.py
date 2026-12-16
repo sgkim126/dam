@@ -63,3 +63,40 @@ class BlueprintTests(unittest.TestCase):
         for name in ("Coding", "coDing", "..", ".hidden", "../escape"):
             with self.subTest(name=name), self.assertRaises(UsageError):
                 self.blueprint("create", name)
+
+    def test_list_includes_empty_directories_and_directory_links(self):
+        self.path.mkdir(parents=True)
+        target = self.store.root / "dotfiles"
+        target.mkdir()
+        link = self.store.blueprint_dir("alias")
+        link.symlink_to(target)
+        (self.path.parent / "file").touch()
+        (self.path.parent / "broken").symlink_to("missing")
+        (self.path.parent / "file-link").symlink_to("file")
+        self.blueprint("list")
+        self.assertEqual(self.output.getvalue(), "alias\ncoding\n")
+
+    def test_list_validates_directory_and_link_names(self):
+        parent = self.path.parent
+        parent.mkdir()
+        for name in ("Coding", ".hidden", "bad name", "my-tools"):
+            (parent / name).mkdir()
+        (parent / "alias").symlink_to("Coding")
+        (parent / "BadAlias").symlink_to("my-tools")
+        self.blueprint("list")
+        self.assertEqual(self.output.getvalue(), "alias\nmy-tools\n")
+
+    def test_list_skips_inaccessible_link(self):
+        self.path.mkdir(parents=True)
+        link = self.store.blueprint_dir("alias")
+        link.symlink_to(self.path)
+        is_dir = Path.is_dir
+
+        def check(path):
+            if path == link:
+                raise PermissionError
+            return is_dir(path)
+
+        with mock.patch.object(Path, "is_dir", check):
+            self.blueprint("list")
+        self.assertEqual(self.output.getvalue(), "coding\n")
