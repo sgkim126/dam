@@ -1,4 +1,4 @@
-"""Host-owned configuration with atomic writes and per-workspace locking."""
+"""Host-owned configuration with atomic writes and registry locking."""
 
 import fcntl
 import json
@@ -54,27 +54,26 @@ class Store:
         )
 
     @contextmanager
-    def lock(self, name):
-        """Hold one lock across reads, changes, saves, and any recovery work.
-
-        Use the yielded workspace's load/create/save methods inside the scope;
-        Store.create and Store.save acquire their own locks.
-        """
-        if name != "@profiles":
-            validate_workspace_name(name)
+    def registry_lock(self):
         self._prepare_root()
-        directory = self.root / ".locks"
-        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-        path = directory / f"{name}.lock"
+        path = self.root / ".registry.lock"
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    @contextmanager
+    def lock(self, name):
+        validate_workspace_name(name)
+        with self.registry_lock():
             workspace = _LockedWorkspace(self, name)
             try:
                 yield workspace
             finally:
                 workspace._active = False
-                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def create(self, state):
         """Register a new workspace, rejecting an existing registration."""

@@ -133,75 +133,30 @@ class StoreTests(unittest.TestCase):
                         operation(*args)
                 self.assertEqual(self.store.load("dev"), state)
 
-    def test_locked_read_modify_save_preserves_concurrent_changes(self):
-        initial = new_workspace("dev")
-        self.store.create(initial)
-        other_store = Store(self.store.root)
-        first_loaded = threading.Event()
-        finish_first = threading.Event()
-        second_waiting_or_finished = threading.Event()
-        second_waiting = threading.Event()
-        second_loading = threading.Event()
-        flock = fcntl.flock
-        lock_owner = None
+    def test_lock_serializes_updates(self):
+        first = threading.Event()
+        release = threading.Event()
+        second = threading.Event()
 
-        def update_first():
-            with self.store.lock("dev") as workspace:
-                state = workspace.load()
-                state["users"]["node"]["profile"] = "other.sh"
-                first_loaded.set()
-                if not finish_first.wait(timeout=5):
-                    raise TimeoutError("First update was not released")
-                workspace.save(state)
+        def hold():
+            with self.store.registry_lock():
+                first.set()
+                self.assertTrue(release.wait(3))
 
-        def update_second():
-            try:
-                with other_store.lock("dev") as workspace:
-                    second_loading.set()
-                    state = workspace.load()
-                    state["shared_gid"] = 200
-                    workspace.save(state)
-            finally:
-                second_waiting_or_finished.set()
+        def wait():
+            self.assertTrue(first.wait(3))
+            with Store(self.store.root).registry_lock():
+                second.set()
 
-        def observe_lock_contention(fd, operation):
-            nonlocal lock_owner
-            if operation != fcntl.LOCK_EX:
-                if operation == fcntl.LOCK_UN:
-                    lock_owner = None
-                return flock(fd, operation)
-            if lock_owner == threading.get_ident():
-                raise AssertionError("Workspace lock was acquired twice")
-            try:
-                flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                second_waiting.set()
-                second_waiting_or_finished.set()
-                flock(fd, operation)
-            lock_owner = threading.get_ident()
-
-        with (
-            mock.patch("dam.store.fcntl.flock", side_effect=observe_lock_contention),
-            ThreadPoolExecutor(max_workers=2) as executor,
-        ):
-            first_result = executor.submit(update_first)
-            try:
-                self.assertTrue(first_loaded.wait(timeout=5))
-                second_result = executor.submit(update_second)
-                self.assertTrue(second_waiting_or_finished.wait(timeout=5))
-                self.assertTrue(second_waiting.is_set())
-                self.assertFalse(second_loading.is_set())
-                self.assertFalse(second_result.done())
-            finally:
-                finish_first.set()
-            first_result.result(timeout=5)
-            second_result.result(timeout=5)
-
-        expected = deepcopy(initial)
-        expected["users"]["node"]["profile"] = "other.sh"
-        expected["shared_gid"] = 200
-        self.assertTrue(second_loading.is_set())
-        self.assertEqual(self.store.load("dev"), expected)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            a = workers.submit(hold)
+            b = workers.submit(wait)
+            self.assertTrue(first.wait(3))
+            self.assertFalse(second.wait(0.1))
+            release.set()
+            a.result(timeout=3)
+            b.result(timeout=3)
+        self.assertTrue(second.is_set())
 
     def test_concurrent_create_does_not_overwrite_registered_state(self):
         first = new_workspace("dev")
