@@ -78,20 +78,22 @@ class Store:
         directory = self.workspace_dir(state["name"])
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         path = directory / "workspace.json"
+        self._atomic_json(path, state)
+
+    def _atomic_json(self, path, state):
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=directory, delete=False
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
             ) as handle:
                 temporary = Path(handle.name)
                 json.dump(state, handle, ensure_ascii=True, indent=2)
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            # Container root reads the bind-mounted registry regardless of host UID.
             temporary.chmod(0o644)
             temporary.replace(path)
-            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(fd)
             finally:
